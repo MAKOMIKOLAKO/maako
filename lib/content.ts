@@ -1,4 +1,4 @@
-export type Status = "live" | "active" | "dev" | "current" | "closed";
+export type Status = "live" | "active" | "dev" | "current" | "previous" | "closed";
 
 export const bio = {
   photos: [{ src: "/headshot.jpg", caption: "img_003 · headshot.jpg" }],
@@ -68,8 +68,8 @@ export const experience: ExperienceEntry[] = [
     org: "Inan Research Lab",
     logo: "/logos/inan.png",
     logoDark: true,
-    status: "current",
-    dateRange: "2025.09 —> present",
+    status: "previous",
+    dateRange: "2025.09 —> 2026.11",
     bullets: [
       "c implementation of kalman filter-based pipeline for event identification in scg data",
       "tcn-based interpretability analysis towards understanding impact of levodopa dosage for different stages of Parkinson's",
@@ -262,5 +262,5 @@ export const sectionIds = [
   "publications",
   "involvements",
   "education",
-  "projects",
+  // "projects",
 ] as const;
