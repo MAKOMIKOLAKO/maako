@@ -12,6 +12,7 @@
 // Output: public/models/so101/{so101.bin, so101.json, LICENSE}
 
 import { mkdir, readFile, writeFile, access } from "node:fs/promises";
+import { gzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -161,17 +162,67 @@ async function main() {
 
   const chunks = [];
   let byteOffset = 0;
-  const push = (typed) => {
+  const pushBytes = (buf) => {
     const off = byteOffset;
-    chunks.push(Buffer.from(typed.buffer, typed.byteOffset, typed.byteLength));
-    byteOffset += typed.byteLength;
-    // keep every chunk 4-byte aligned for Float32Array views
-    const pad = (4 - (byteOffset % 4)) % 4;
-    if (pad) {
-      chunks.push(Buffer.alloc(pad));
-      byteOffset += pad;
-    }
+    chunks.push(buf);
+    byteOffset += buf.byteLength;
     return off;
+  };
+
+  const encodeU16DeltaSplit = (vals) => {
+    const n = vals.length;
+    const out = Buffer.allocUnsafe(n * 2);
+    let prev = 0;
+    for (let i = 0; i < n; i++) {
+      const cur = vals[i];
+      const d = (cur - prev) & 0xffff;
+      prev = cur;
+      out[i] = d >> 8;
+      out[n + i] = d & 0xff;
+    }
+    return out;
+  };
+
+  const encodePositions = (positions) => {
+    const n = positions.length;
+    const nv = n / 3;
+    const mins = [Infinity, Infinity, Infinity];
+    const maxs = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < n; i += 3) {
+      for (let k = 0; k < 3; k++) {
+        const v = positions[i + k];
+        if (v < mins[k]) mins[k] = v;
+        if (v > maxs[k]) maxs[k] = v;
+      }
+    }
+    const scales = [0, 1, 2].map((k) => (maxs[k] > mins[k] ? (maxs[k] - mins[k]) / 65535 : 0));
+    const soa = new Uint16Array(n);
+    for (let k = 0; k < 3; k++) {
+      const s = scales[k];
+      const m = mins[k];
+      const base = k * nv;
+      for (let v = 0; v < nv; v++) {
+        soa[base + v] = s > 0 ? Math.max(0, Math.min(65535, Math.round((positions[v * 3 + k] - m) / s))) : 0;
+      }
+    }
+    // Delta-encode each axis independently so axis boundaries don't jump
+    const out = Buffer.allocUnsafe(n * 2);
+    for (let k = 0; k < 3; k++) {
+      let prev = 0;
+      const base = k * nv;
+      for (let v = 0; v < nv; v++) {
+        const cur = soa[base + v];
+        const d = (cur - prev) & 0xffff;
+        prev = cur;
+        out[base + v] = d >> 8;
+        out[n + base + v] = d & 0xff;
+      }
+    }
+    return {
+      buf: out,
+      min: mins.map((m) => Number(m.toFixed(7))),
+      scale: scales.map((s) => Number(s.toPrecision(8))),
+    };
   };
 
   let rawTris = 0;
@@ -200,36 +251,43 @@ async function main() {
       const packed = compact(positions, simplified);
       rawTris += tris;
       keptTris += packed.indices.length / 3;
+      const encPos = encodePositions(packed.positions);
+      const encIdx = encodeU16DeltaSplit(packed.indices);
       parts.push({
         material,
-        positions: { offset: push(packed.positions), count: packed.positions.length },
-        indices: { offset: push(packed.indices), count: packed.indices.length },
+        positions: {
+          offset: pushBytes(encPos.buf),
+          count: packed.positions.length,
+          min: encPos.min,
+          scale: encPos.scale,
+        },
+        indices: { offset: pushBytes(encIdx), count: packed.indices.length },
       });
     }
     manifestLinks.push({ name: link.name, parts });
   }
 
+  const bin = Buffer.concat(chunks);
+  const gz = gzipSync(bin, { level: 9 });
   await mkdir(outDir, { recursive: true });
-  await writeFile(path.join(outDir, "so101.bin"), Buffer.concat(chunks));
+  await writeFile(path.join(outDir, "so101.bin"), bin);
+  await writeFile(path.join(outDir, "so101.bin.gz"), gz);
   await writeFile(
     path.join(outDir, "so101.json"),
-    JSON.stringify(
-      {
-        source: `TheRobotStudio/SO-ARM100@${COMMIT} ${URDF_PATH} (Apache-2.0)`,
-        bytes: byteOffset,
-        links: manifestLinks,
-        joints: joints.map(({ name, type, parent, child, xyz, rpy, axis, lower, upper }) => ({
-          name, type, parent, child, xyz, rpy, axis, lower, upper,
-        })),
-      },
-      null,
-      1
-    )
+    JSON.stringify({
+      source: `TheRobotStudio/SO-ARM100@${COMMIT} ${URDF_PATH} (Apache-2.0)`,
+      encoding: "u16-aabb-delta-split",
+      bytes: byteOffset,
+      links: manifestLinks,
+      joints: joints.map(({ name, type, parent, child, xyz, rpy, axis, lower, upper }) => ({
+        name, type, parent, child, xyz, rpy, axis, lower, upper,
+      })),
+    })
   );
   await writeFile(path.join(outDir, "LICENSE"), await cached("LICENSE"));
 
   console.log(
-    `so101: ${rawTris} -> ${keptTris} triangles, ${(byteOffset / 1024).toFixed(0)} KB -> ${path.relative(root, outDir)}`
+    `so101: ${rawTris} -> ${keptTris} triangles, ${(byteOffset / 1024).toFixed(0)} KB raw / ${(gz.byteLength / 1024).toFixed(0)} KB gz -> ${path.relative(root, outDir)}`
   );
 }
 

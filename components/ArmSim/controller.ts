@@ -10,7 +10,7 @@
 //   measured joints lag the reference) -> forward kinematics of the
 //   measured joints drives the cube when grasped.
 
-import * as THREE from "three";
+import { Euler, Matrix4, Quaternion, Vector3 } from "three";
 import {
   type Chain,
   forward,
@@ -38,12 +38,14 @@ export const GRIPPER_CLOSED = 0.115;
 
 // servo model: critically-ish damped second order per joint
 const SERVO_WN = 26; // rad/s natural frequency
+const SERVO_WN2 = SERVO_WN * SERVO_WN;
 const SERVO_ZETA = 0.85;
+const SERVO_DAMP = 2 * SERVO_ZETA * SERVO_WN;
 const SERVO_MAX_VEL = 4.5; // rad/s, roughly STS3215 no-load speed
 const SUBSTEP = 1 / 480;
 
-const DOWN = new THREE.Vector3(0, 0, -1);
-const Z_AXIS = new THREE.Vector3(0, 0, 1);
+const DOWN = new Vector3(0, 0, -1);
+const Z_AXIS = new Vector3(0, 0, 1);
 const APPROACH_WEIGHT = 0.06;
 
 export type Phase =
@@ -59,13 +61,14 @@ export type Phase =
 
 type Cyl = { a: number; r: number; z: number };
 
-const toCyl = (p: THREE.Vector3): Cyl => ({
+const toCyl = (p: Vector3): Cyl => ({
   a: Math.atan2(p.y, p.x - PAN_X),
   r: Math.hypot(p.x - PAN_X, p.y),
   z: p.z,
 });
-const fromCyl = (c: Cyl, out: THREE.Vector3) =>
-  out.set(PAN_X + c.r * Math.cos(c.a), c.r * Math.sin(c.a), c.z);
+const setFromCyl = (a: number, r: number, z: number, out: Vector3) =>
+  out.set(PAN_X + r * Math.cos(a), r * Math.sin(a), z);
+const fromCyl = (c: Cyl, out: Vector3) => setFromCyl(c.a, c.r, c.z, out);
 
 function randomSpot(avoid: Cyl | null): Cyl {
   for (let i = 0; i < 40; i++) {
@@ -99,7 +102,6 @@ type Segment = {
 
 export type Telemetry = {
   phase: Phase;
-  jointsDeg: number[];
   trackingErrorMm: number;
   cycles: number;
 };
@@ -115,15 +117,15 @@ export class ArmController {
   gripperRef = GRIPPER_OPEN;
 
   readonly cube = {
-    position: new THREE.Vector3(),
-    quaternion: new THREE.Quaternion(),
+    position: new Vector3(),
+    quaternion: new Quaternion(),
     yaw: 0,
     vz: 0,
     attached: false,
     /** cube pose in the TCP frame while grasped */
-    offset: new THREE.Matrix4(),
+    offset: new Matrix4(),
   };
-  readonly placeTarget = new THREE.Vector3();
+  readonly placeTarget = new Vector3();
 
   phase: Phase = "approach";
   cycles = 0;
@@ -132,8 +134,16 @@ export class ArmController {
   private pickSpot: Cyl;
   private placeSpot: Cyl;
   private roll = 0;
-  private readonly ref = new THREE.Vector3(); // Cartesian TCP reference
-  private teleopGoal: THREE.Vector3 | null = null;
+  private readonly ref = new Vector3(); // Cartesian TCP reference
+  private readonly teleopGoalVec = new Vector3();
+  private hasTeleopGoal = false;
+  private readonly ikTarget = {
+    position: this.ref,
+    approach: DOWN,
+    approachWeight: APPROACH_WEIGHT,
+  };
+  private readonly rollTarget = new Vector3();
+  private readonly rollJaw = new Vector3();
 
   constructor(chain: Chain) {
     this.chain = chain;
@@ -157,22 +167,21 @@ export class ArmController {
    * Point (base frame) the TCP should follow, or null to hand control back
    * to the task planner. The point is clamped into the reachable band.
    */
-  setTeleop(goal: THREE.Vector3 | null) {
+  setTeleop(goal: Vector3 | null) {
     if (goal) {
-      const c = toCyl(goal);
-      c.r = Math.min(R_MAX, Math.max(R_MIN, c.r));
-      c.a = Math.min(ANGLE_MAX, Math.max(-ANGLE_MAX, c.a));
-      c.z = HOVER_Z;
-      const clamped = fromCyl(c, new THREE.Vector3());
+      const dx = goal.x - PAN_X;
+      const r = Math.min(R_MAX, Math.max(R_MIN, Math.hypot(dx, goal.y)));
+      const a = Math.min(ANGLE_MAX, Math.max(-ANGLE_MAX, Math.atan2(goal.y, dx)));
+      setFromCyl(a, r, HOVER_Z, this.teleopGoalVec);
       if (this.phase !== "teleop") {
         this.phase = "teleop";
         this.seg = null;
         // never leave a half-closed grip on nothing
         if (!this.cube.attached) this.gripperRef = GRIPPER_OPEN;
       }
-      this.teleopGoal = clamped;
+      this.hasTeleopGoal = true;
     } else if (this.phase === "teleop") {
-      this.teleopGoal = null;
+      this.hasTeleopGoal = false;
       this.startPhase(this.cube.attached ? "transport" : "approach");
     }
   }
@@ -200,17 +209,18 @@ export class ArmController {
   /** wrist roll that lines the jaws up with a cube face at this spot */
   private rollFor(spot: Cyl, yaw: number): number {
     const q = [...this.qRef];
-    const target = fromCyl({ ...spot, z: GRASP_Z }, new THREE.Vector3());
+    setFromCyl(spot.a, spot.r, GRASP_Z, this.rollTarget);
     q[4] = 0;
-    solveIk(this.chain, q, { position: target, approach: DOWN, approachWeight: APPROACH_WEIGHT }, 60);
-    const jaw = jawAxis(this.chain, q);
+    solveIk(this.chain, q, { position: this.rollTarget, approach: DOWN, approachWeight: APPROACH_WEIGHT }, 60);
+    const jaw = jawAxis(this.chain, q, this.rollJaw);
     const delta = wrapQuarter(yaw - Math.atan2(jaw.y, jaw.x));
     // the roll axis points up or down depending on pose; try both signs
-    for (const sign of [1, -1]) {
-      q[4] = sign * delta;
-      const j = jawAxis(this.chain, q);
-      if (Math.abs(wrapQuarter(yaw - Math.atan2(j.y, j.x))) < 0.05) return q[4];
-    }
+    q[4] = delta;
+    jawAxis(this.chain, q, this.rollJaw);
+    if (Math.abs(wrapQuarter(yaw - Math.atan2(this.rollJaw.y, this.rollJaw.x))) < 0.05) return q[4];
+    q[4] = -delta;
+    jawAxis(this.chain, q, this.rollJaw);
+    if (Math.abs(wrapQuarter(yaw - Math.atan2(this.rollJaw.y, this.rollJaw.x))) < 0.05) return q[4];
     return delta;
   }
 
@@ -286,10 +296,10 @@ export class ArmController {
     }
   }
 
-  private readonly tcpPose = new THREE.Matrix4();
-  private readonly cubePose = new THREE.Matrix4();
-  private readonly tmpScale = new THREE.Vector3();
-  private readonly tmpEuler = new THREE.Euler();
+  private readonly tcpPose = new Matrix4();
+  private readonly cubePose = new Matrix4();
+  private readonly tmpScale = new Vector3();
+  private readonly tmpEuler = new Euler();
 
   private attachCube() {
     forward(this.chain, this.q, this.tcpPose);
@@ -305,20 +315,18 @@ export class ArmController {
   /** advance the simulation by dt seconds */
   step(dt: number) {
     // --- reference generation ---
-    if (this.phase === "teleop" && this.teleopGoal) {
+    if (this.phase === "teleop" && this.hasTeleopGoal) {
       // first-order chase of the cursor, so the reference stays smooth
       const k = 1 - Math.exp(-dt / 0.12);
-      this.ref.lerp(this.teleopGoal, k);
+      this.ref.lerp(this.teleopGoalVec, k);
     } else if (this.seg) {
       const s = this.seg;
       s.t += dt;
       const u = minJerk(s.t / s.duration);
-      fromCyl(
-        {
-          a: s.from.a + (s.to.a - s.from.a) * u,
-          r: s.from.r + (s.to.r - s.from.r) * u,
-          z: s.from.z + (s.to.z - s.from.z) * u,
-        },
+      setFromCyl(
+        s.from.a + (s.to.a - s.from.a) * u,
+        s.from.r + (s.to.r - s.from.r) * u,
+        s.from.z + (s.to.z - s.from.z) * u,
         this.ref
       );
       this.roll = s.rollFrom + (s.rollTo - s.rollFrom) * u;
@@ -328,22 +336,16 @@ export class ArmController {
 
     // --- IK: Cartesian reference -> joint reference ---
     this.qRef[4] = this.roll;
-    solveIk(
-      this.chain,
-      this.qRef,
-      { position: this.ref, approach: DOWN, approachWeight: APPROACH_WEIGHT },
-      12
-    );
+    solveIk(this.chain, this.qRef, this.ikTarget, 12);
 
     // --- servo dynamics, fixed substeps ---
     const n = Math.max(1, Math.ceil(dt / SUBSTEP));
     const h = dt / n;
     for (let s = 0; s < n; s++) {
       for (let i = 0; i < 5; i++) {
-        const acc =
-          SERVO_WN * SERVO_WN * (this.qRef[i] - this.q[i]) -
-          2 * SERVO_ZETA * SERVO_WN * this.qd[i];
-        this.qd[i] = Math.max(-SERVO_MAX_VEL, Math.min(SERVO_MAX_VEL, this.qd[i] + acc * h));
+        const acc = SERVO_WN2 * (this.qRef[i] - this.q[i]) - SERVO_DAMP * this.qd[i];
+        const v = this.qd[i] + acc * h;
+        this.qd[i] = v > SERVO_MAX_VEL ? SERVO_MAX_VEL : v < -SERVO_MAX_VEL ? -SERVO_MAX_VEL : v;
         this.q[i] += this.qd[i] * h;
       }
     }
@@ -362,19 +364,18 @@ export class ArmController {
     }
   }
 
-  private readonly measured = new THREE.Vector3();
+  private readonly measured = new Vector3();
 
   /** TCP position from the measured (not reference) joints */
-  measuredTcp(): THREE.Vector3 {
+  measuredTcp(): Vector3 {
     return tcpPosition(this.chain, this.q, this.measured);
   }
 
-  telemetry(): Telemetry {
-    this.measuredTcp();
+  telemetry(tcp?: Vector3): Telemetry {
+    const m = tcp ?? this.measuredTcp();
     return {
       phase: this.phase,
-      jointsDeg: this.q.map((v) => (v * 180) / Math.PI),
-      trackingErrorMm: this.measured.distanceTo(this.ref) * 1000,
+      trackingErrorMm: m.distanceTo(this.ref) * 1000,
       cycles: this.cycles,
     };
   }

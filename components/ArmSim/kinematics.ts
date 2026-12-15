@@ -8,7 +8,7 @@
 // The URDF frame sits on the fixed jaw's inner face, which is the wrong
 // point to servo a cube's centre to.
 
-import * as THREE from "three";
+import { Euler, Matrix4, Quaternion, Vector3 } from "three";
 
 export type JointSpec = {
   name: string;
@@ -24,12 +24,18 @@ export type JointSpec = {
 
 export type MeshPart = {
   material: string;
-  positions: { offset: number; count: number };
+  positions: {
+    offset: number;
+    count: number;
+    min?: [number, number, number];
+    scale?: [number, number, number];
+  };
   indices: { offset: number; count: number };
 };
 
 export type ArmManifest = {
   source: string;
+  encoding?: string;
   bytes: number;
   links: { name: string; parts: MeshPart[] }[];
   joints: JointSpec[];
@@ -53,24 +59,22 @@ const TCP_JOINT = "gripper_frame_joint";
 // height leaves the fingertips 3 mm above the table at grasp.
 export const GRASP_CENTRE: [number, number, number] = [0.0041, -0.0002, -0.0954];
 
-export function originMatrix(xyz: number[], rpy: number[]): THREE.Matrix4 {
+const unitScale = new Vector3(1, 1, 1);
+
+export function originMatrix(xyz: number[], rpy: number[]): Matrix4 {
   // URDF rpy is R = Rz(yaw) Ry(pitch) Rx(roll), i.e. three's 'ZYX' order
-  const q = new THREE.Quaternion().setFromEuler(
-    new THREE.Euler(rpy[0], rpy[1], rpy[2], "ZYX")
+  const q = new Quaternion().setFromEuler(
+    new Euler(rpy[0], rpy[1], rpy[2], "ZYX")
   );
-  return new THREE.Matrix4().compose(
-    new THREE.Vector3(xyz[0], xyz[1], xyz[2]),
-    q,
-    new THREE.Vector3(1, 1, 1)
-  );
+  return new Matrix4().compose(new Vector3(xyz[0], xyz[1], xyz[2]), q, unitScale);
 }
 
 export type Chain = {
-  origins: THREE.Matrix4[]; // one per arm joint
-  axes: THREE.Vector3[];
+  origins: Matrix4[]; // one per arm joint
+  axes: Vector3[];
   lower: number[];
   upper: number[];
-  tcp: THREE.Matrix4; // fixed offset from the last arm joint to the TCP
+  tcp: Matrix4; // fixed offset from the last arm joint to the TCP
 };
 
 export function buildChain(joints: JointSpec[]): Chain {
@@ -84,57 +88,79 @@ export function buildChain(joints: JointSpec[]): Chain {
   if (!tcp) throw new Error(`missing joint ${TCP_JOINT}`);
   return {
     origins: arm.map((j) => originMatrix(j.xyz, j.rpy)),
-    axes: arm.map((j) => new THREE.Vector3(...j.axis).normalize()),
+    axes: arm.map((j) => new Vector3(...j.axis).normalize()),
     lower: arm.map((j) => j.lower),
     upper: arm.map((j) => j.upper),
     tcp: originMatrix(GRASP_CENTRE, tcp.rpy),
   };
 }
 
-const scratchRot = new THREE.Matrix4();
+const scratchRot = new Matrix4();
 
 /** TCP pose in the base frame for joint vector q (length 5). */
-export function forward(chain: Chain, q: ArrayLike<number>, out = new THREE.Matrix4()) {
+export function forward(chain: Chain, q: ArrayLike<number>, out = new Matrix4()) {
   out.identity();
-  for (let i = 0; i < chain.origins.length; i++) {
-    out.multiply(chain.origins[i]);
-    out.multiply(scratchRot.makeRotationAxis(chain.axes[i], q[i]));
+  const origins = chain.origins;
+  const axes = chain.axes;
+  for (let i = 0; i < origins.length; i++) {
+    out.multiply(origins[i]);
+    out.multiply(scratchRot.makeRotationAxis(axes[i], q[i]));
   }
   return out.multiply(chain.tcp);
 }
 
-const fkPose = new THREE.Matrix4();
-const tmpVec = new THREE.Vector3();
-
-/** writes TCP position and approach axis (+Z of the TCP frame) */
-function tcpState(chain: Chain, q: ArrayLike<number>, pos: THREE.Vector3, approach: THREE.Vector3) {
-  forward(chain, q, fkPose);
-  pos.setFromMatrixPosition(fkPose);
-  approach.setFromMatrixColumn(fkPose, 2).normalize();
-}
+const fkPose = new Matrix4();
+const tmpVec = new Vector3();
 
 /** jaw closing direction (+X of the gripper link) in the base frame */
-export function jawAxis(chain: Chain, q: ArrayLike<number>, out = new THREE.Vector3()) {
+export function jawAxis(chain: Chain, q: ArrayLike<number>, out = new Vector3()) {
   forward(chain, q, fkPose);
   // TCP frame is gripper_link rotated pi about Y, so gripper +X is TCP -X
   return out.setFromMatrixColumn(fkPose, 0).negate().normalize();
 }
 
 export type IkTarget = {
-  position: THREE.Vector3;
-  approach: THREE.Vector3; // desired unit approach direction
+  position: Vector3;
+  approach: Vector3; // desired unit approach direction
   /** metres of position error one radian of approach error is worth */
   approachWeight: number;
 };
 
 const IK_JOINTS = 4; // pan, lift, elbow, flex; wrist roll is set directly
-const FD_STEP = 1e-5;
-const pos0 = new THREE.Vector3();
-const app0 = new THREE.Vector3();
-const pos1 = new THREE.Vector3();
-const app1 = new THREE.Vector3();
 
-function residual(target: IkTarget, pos: THREE.Vector3, app: THREE.Vector3, out: number[]) {
+// Pre-allocated scratch buffers so solveIk performs zero heap allocations per iteration
+const pos0 = new Vector3();
+const app0 = new Vector3();
+const diffVec = new Vector3();
+const dAppVec = new Vector3();
+const jPosVec = new Vector3();
+const jAppVec = new Vector3();
+const jointPositions = Array.from({ length: IK_JOINTS }, () => new Vector3());
+const jointAxes = Array.from({ length: IK_JOINTS }, () => new Vector3());
+const errBuf = new Float64Array(6);
+const jacBuf = new Float64Array(6 * IK_JOINTS); // row-major 6x4
+const matA = new Float64Array(IK_JOINTS * IK_JOINTS);
+const vecB = new Float64Array(IK_JOINTS);
+const vecDq = new Float64Array(IK_JOINTS);
+
+function forwardWithJoints(chain: Chain, q: ArrayLike<number>) {
+  fkPose.identity();
+  const origins = chain.origins;
+  const axes = chain.axes;
+  for (let i = 0; i < origins.length; i++) {
+    fkPose.multiply(origins[i]);
+    if (i < IK_JOINTS) {
+      jointPositions[i].setFromMatrixPosition(fkPose);
+      jointAxes[i].copy(axes[i]).transformDirection(fkPose);
+    }
+    fkPose.multiply(scratchRot.makeRotationAxis(axes[i], q[i]));
+  }
+  fkPose.multiply(chain.tcp);
+  pos0.setFromMatrixPosition(fkPose);
+  app0.setFromMatrixColumn(fkPose, 2).normalize();
+}
+
+function residual(target: IkTarget, pos: Vector3, app: Vector3, out: Float64Array) {
   out[0] = target.position.x - pos.x;
   out[1] = target.position.y - pos.y;
   out[2] = target.position.z - pos.z;
@@ -146,36 +172,50 @@ function residual(target: IkTarget, pos: THREE.Vector3, app: THREE.Vector3, out:
   if (app.dot(target.approach) < 0) out[3] += target.approachWeight;
 }
 
-/** solves A x = b in place for a small dense system (Gaussian elimination) */
-function solve(A: number[][], b: number[]): number[] {
-  const n = b.length;
+/** solves A x = b in place for a 4x4 dense system (Gaussian elimination, zero allocations) */
+function solve4(A: Float64Array, b: Float64Array, x: Float64Array) {
+  const n = IK_JOINTS;
   for (let c = 0; c < n; c++) {
     let p = c;
-    for (let r = c + 1; r < n; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
-    [A[c], A[p]] = [A[p], A[c]];
-    [b[c], b[p]] = [b[p], b[c]];
+    let maxVal = Math.abs(A[c * n + c]);
     for (let r = c + 1; r < n; r++) {
-      const f = A[r][c] / A[c][c];
-      for (let k = c; k < n; k++) A[r][k] -= f * A[c][k];
+      const v = Math.abs(A[r * n + c]);
+      if (v > maxVal) {
+        maxVal = v;
+        p = r;
+      }
+    }
+    if (p !== c) {
+      for (let k = c; k < n; k++) {
+        const tmp = A[c * n + k];
+        A[c * n + k] = A[p * n + k];
+        A[p * n + k] = tmp;
+      }
+      const tb = b[c];
+      b[c] = b[p];
+      b[p] = tb;
+    }
+    const diag = A[c * n + c];
+    for (let r = c + 1; r < n; r++) {
+      const f = A[r * n + c] / diag;
+      for (let k = c + 1; k < n; k++) A[r * n + k] -= f * A[c * n + k];
       b[r] -= f * b[c];
     }
   }
-  const x = new Array(n).fill(0);
   for (let r = n - 1; r >= 0; r--) {
     let s = b[r];
-    for (let k = r + 1; k < n; k++) s -= A[r][k] * x[k];
-    x[r] = s / A[r][r];
+    for (let k = r + 1; k < n; k++) s -= A[r * n + k] * x[k];
+    x[r] = s / A[r * n + r];
   }
-  return x;
 }
 
 export type IkResult = { positionError: number; approachError: number; iterations: number };
 
 /**
  * Damped-least-squares IK on the first four joints, warm-started from q
- * (modified in place). The wrist roll q[4] is held fixed. Each joint's
- * Jacobian column is taken by finite differences of the real chain, so
- * this works straight off the URDF without hand-derived geometry.
+ * (modified in place). The wrist roll q[4] is held fixed. Uses the exact
+ * analytical geometric Jacobian from a single forward kinematics pass per
+ * iteration (instead of 5 finite-difference passes).
  */
 export function solveIk(
   chain: Chain,
@@ -184,47 +224,67 @@ export function solveIk(
   maxIterations = 30,
   damping = 0.01
 ): IkResult {
-  const e = new Array(6).fill(0);
-  const e1 = new Array(6).fill(0);
-  const J: number[][] = Array.from({ length: 6 }, () => new Array(IK_JOINTS).fill(0));
+  const damp2 = damping * damping;
+  const w = target.approachWeight;
   let it = 0;
 
   for (; it < maxIterations; it++) {
-    tcpState(chain, q, pos0, app0);
-    residual(target, pos0, app0, e);
-    if (Math.hypot(e[0], e[1], e[2]) < 2e-4 && Math.hypot(e[3], e[4], e[5]) < 2e-4) break;
+    forwardWithJoints(chain, q);
+    residual(target, pos0, app0, errBuf);
+    if (
+      errBuf[0] * errBuf[0] + errBuf[1] * errBuf[1] + errBuf[2] * errBuf[2] < 4e-8 &&
+      errBuf[3] * errBuf[3] + errBuf[4] * errBuf[4] + errBuf[5] * errBuf[5] < 4e-8
+    ) {
+      break;
+    }
 
+    // Analytical geometric Jacobian columns for joints 0..3:
+    //   d(pos)/dq_j = a_j x (pos - p_j)
+    //   -d(e_app)/dq_j = (target.approach x (a_j x app)) * w
     for (let j = 0; j < IK_JOINTS; j++) {
-      const saved = q[j];
-      q[j] = saved + FD_STEP;
-      tcpState(chain, q, pos1, app1);
-      residual(target, pos1, app1, e1);
-      q[j] = saved;
-      // residual = target - f(q), so df/dq = -(e1 - e) / h
-      for (let r = 0; r < 6; r++) J[r][j] = -(e1[r] - e[r]) / FD_STEP;
+      const a = jointAxes[j];
+      diffVec.subVectors(pos0, jointPositions[j]);
+      jPosVec.crossVectors(a, diffVec);
+      dAppVec.crossVectors(a, app0);
+      jAppVec.crossVectors(target.approach, dAppVec).multiplyScalar(w);
+
+      jacBuf[j] = jPosVec.x;
+      jacBuf[IK_JOINTS + j] = jPosVec.y;
+      jacBuf[2 * IK_JOINTS + j] = jPosVec.z;
+      jacBuf[3 * IK_JOINTS + j] = jAppVec.x;
+      jacBuf[4 * IK_JOINTS + j] = jAppVec.y;
+      jacBuf[5 * IK_JOINTS + j] = jAppVec.z;
     }
 
     // (J^T J + lambda^2 I) dq = J^T e
-    const A: number[][] = Array.from({ length: IK_JOINTS }, () => new Array(IK_JOINTS).fill(0));
-    const b = new Array(IK_JOINTS).fill(0);
     for (let i = 0; i < IK_JOINTS; i++) {
-      for (let k = 0; k < IK_JOINTS; k++) {
+      for (let k = i; k < IK_JOINTS; k++) {
         let s = 0;
-        for (let r = 0; r < 6; r++) s += J[r][i] * J[r][k];
-        A[i][k] = s + (i === k ? damping * damping : 0);
+        for (let r = 0; r < 6; r++) {
+          s += jacBuf[r * IK_JOINTS + i] * jacBuf[r * IK_JOINTS + k];
+        }
+        if (i === k) {
+          matA[i * IK_JOINTS + i] = s + damp2;
+        } else {
+          matA[i * IK_JOINTS + k] = s;
+          matA[k * IK_JOINTS + i] = s;
+        }
       }
-      let s = 0;
-      for (let r = 0; r < 6; r++) s += J[r][i] * e[r];
-      b[i] = s;
+      let sb = 0;
+      for (let r = 0; r < 6; r++) sb += jacBuf[r * IK_JOINTS + i] * errBuf[r];
+      vecB[i] = sb;
     }
-    const dq = solve(A, b);
+
+    solve4(matA, vecB, vecDq);
     for (let j = 0; j < IK_JOINTS; j++) {
-      const step = Math.max(-0.3, Math.min(0.3, dq[j]));
+      const step = Math.max(-0.3, Math.min(0.3, vecDq[j]));
       q[j] = Math.max(chain.lower[j], Math.min(chain.upper[j], q[j] + step));
     }
   }
 
-  tcpState(chain, q, pos0, app0);
+  forward(chain, q, fkPose);
+  pos0.setFromMatrixPosition(fkPose);
+  app0.setFromMatrixColumn(fkPose, 2).normalize();
   return {
     positionError: pos0.distanceTo(target.position),
     approachError: Math.acos(Math.max(-1, Math.min(1, app0.dot(target.approach)))),
@@ -232,7 +292,7 @@ export function solveIk(
   };
 }
 
-export function tcpPosition(chain: Chain, q: ArrayLike<number>, out = new THREE.Vector3()) {
+export function tcpPosition(chain: Chain, q: ArrayLike<number>, out = new Vector3()) {
   return out.setFromMatrixPosition(forward(chain, q, fkPose));
 }
 

@@ -1,7 +1,6 @@
 "use client";
 
-import { useState } from "react";
-import Image from "next/image";
+import { useCallback, useState } from "react";
 import { experience, type ExperienceEntry } from "@/lib/content";
 import CornerCard from "./CornerCard";
 import LogKicker from "./LogKicker";
@@ -29,7 +28,16 @@ function LogoSlot({
           dark ? "bg-graphite" : "bg-paper"
         }`}
       >
-        <Image src={logo} alt={org} fill className="object-contain p-0.5" />
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={logo}
+          alt={org}
+          width={expanded ? 80 : 64}
+          height={expanded ? 80 : 64}
+          loading="lazy"
+          decoding="async"
+          className="h-full w-full object-contain p-0.5"
+        />
       </div>
     );
   }
@@ -102,6 +110,7 @@ export default function Experience({
   entries?: ExperienceEntry[];
 }) {
   const [active, setActive] = useState<ExperienceEntry | null>(null);
+  const handleClose = useCallback(() => setActive(null), []);
 
   return (
     <section id={id} className="py-12">
@@ -121,7 +130,7 @@ export default function Experience({
         ))}
       </div>
 
-      <Modal open={active !== null} onClose={() => setActive(null)}>
+      <Modal open={active !== null} onClose={handleClose}>
         {active && (
           <CornerCard className="p-8 sm:p-10">
             <ExperienceBody entry={active} expanded />

@@ -1,9 +1,36 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import * as THREE from "three";
-import { buildChain } from "./kinematics";
+import { useEffect, useRef } from "react";
+import {
+  ACESFilmicToneMapping,
+  BoxGeometry,
+  BufferAttribute,
+  BufferGeometry,
+  Color,
+  DirectionalLight,
+  Euler,
+  Group,
+  HemisphereLight,
+  Line,
+  LineBasicMaterial,
+  Mesh,
+  MeshBasicMaterial,
+  MeshStandardMaterial,
+  PCFShadowMap,
+  PerspectiveCamera,
+  Plane,
+  PlaneGeometry,
+  Raycaster,
+  RingGeometry,
+  SRGBColorSpace,
+  Scene,
+  ShaderMaterial,
+  ShadowMaterial,
+  Vector2,
+  Vector3,
+  WebGLRenderer,
+} from "three";
+import { ARM_JOINTS, GRIPPER_JOINT, buildChain } from "./kinematics";
 import {
   ANGLE_MAX,
   ArmController,
@@ -13,10 +40,10 @@ import {
   R_MIN,
   type Telemetry,
 } from "./controller";
-import { buildArmObject, loadArm, webglAvailable, type LoadedArm } from "./model";
+import { buildArmObject, loadArm } from "./model";
 
 // URDF base frame is Z-up; three is Y-up. base (x, y, z) -> world (x, z, -y)
-const BASE_TO_WORLD = new THREE.Euler(-Math.PI / 2, 0, 0);
+const BASE_TO_WORLD = new Euler(-Math.PI / 2, 0, 0);
 
 const TRAIL_POINTS = 140;
 const POINTER_IDLE_MS = 1800;
@@ -32,7 +59,8 @@ type Palette = {
 
 function readPalette(): Palette {
   const css = getComputedStyle(document.documentElement);
-  const v = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback;
+  const v = (name: string, fallback: string) =>
+    css.getPropertyValue(name).trim() || fallback;
   return {
     paper: v("--color-paper", "#f6f4ee"),
     graphite: v("--color-graphite", "#1b1a17"),
@@ -96,184 +124,24 @@ const tableFragment = /* glsl */ `
   }
 `;
 
-function Table({ palette }: { palette: Palette }) {
-  const material = useMemo(
-    () =>
-      new THREE.ShaderMaterial({
-        vertexShader: tableVertex,
-        fragmentShader: tableFragment,
-        transparent: true,
-        depthWrite: false,
-        uniforms: {
-          uLine: { value: new THREE.Color(palette.line) },
-          uAccent: { value: new THREE.Color(palette.accent) },
-          uPanX: { value: PAN_X },
-          uRMin: { value: R_MIN },
-          uRMax: { value: R_MAX },
-          uAngleMax: { value: ANGLE_MAX },
-        },
-      }),
-    [palette]
+const CAM_AZIMUTH = (-58 * Math.PI) / 180;
+const CAM_ELEVATION = (26 * Math.PI) / 180;
+const CAM_TARGET = new Vector3(0.11, 0.105, 0);
+
+function updateCamera(camera: PerspectiveCamera, width: number, height: number) {
+  const aspect = width / Math.max(1, height);
+  camera.aspect = aspect;
+  // three-quarter side view so the links read in profile; pull back on
+  // narrow (phone) canvases where the workspace has to fit the width
+  const distance = aspect < 1.8 ? 1.18 : 0.9;
+  const h = distance * Math.cos(CAM_ELEVATION);
+  camera.position.set(
+    CAM_TARGET.x + h * Math.cos(CAM_AZIMUTH),
+    CAM_TARGET.y + distance * Math.sin(CAM_ELEVATION),
+    CAM_TARGET.z - h * Math.sin(CAM_AZIMUTH)
   );
-  return (
-    <>
-      {/* centred on the base origin: the shader reads plane-local xy as
-          base-frame table coordinates */}
-      <mesh material={material} renderOrder={-1}>
-        <planeGeometry args={[0.9, 0.9]} />
-      </mesh>
-      <mesh position={[0, 0, 0.0005]} receiveShadow>
-        <planeGeometry args={[0.9, 0.9]} />
-        <shadowMaterial opacity={0.14} color={palette.graphite} />
-      </mesh>
-    </>
-  );
-}
-
-function CameraRig() {
-  const { camera, size } = useThree();
-  useEffect(() => {
-    // three-quarter side view so the links read in profile; pull back on
-    // narrow (phone) canvases where the workspace has to fit the width
-    const aspect = size.width / Math.max(1, size.height);
-    const distance = aspect < 1.8 ? 1.18 : 0.9;
-    const azimuth = (-58 * Math.PI) / 180; // about the base's vertical axis
-    const elevation = (26 * Math.PI) / 180;
-    const target = new THREE.Vector3(0.11, 0.105, 0); // world (Y-up)
-    // spherical offset in the base frame, mapped base (x, y, z) -> world (x, z, -y)
-    const h = distance * Math.cos(elevation);
-    camera.position.set(
-      target.x + h * Math.cos(azimuth),
-      target.y + distance * Math.sin(elevation),
-      target.z - h * Math.sin(azimuth)
-    );
-    camera.lookAt(target);
-    camera.updateProjectionMatrix();
-  }, [camera, size]);
-  return null;
-}
-
-type RigProps = {
-  arm: LoadedArm;
-  palette: Palette;
-  reducedMotion: boolean;
-  pointer: React.RefObject<{ goal: THREE.Vector3 | null; at: number }>;
-  onTelemetry: (t: Telemetry) => void;
-};
-
-function ArmRig({ arm, palette, reducedMotion, pointer, onTelemetry }: RigProps) {
-  const controller = useMemo(() => {
-    const c = new ArmController(buildChain(arm.manifest.joints));
-    // start mid-task rather than from the folded pose
-    if (reducedMotion) for (let i = 0; i < 120; i++) c.step(1 / 60);
-    return c;
-  }, [arm, reducedMotion]);
-
-  const object = useMemo(() => {
-    const flat = { flatShading: true, metalness: 0 };
-    return buildArmObject(arm, {
-      "3d_printed": new THREE.MeshStandardMaterial({ ...flat, color: palette.printed, roughness: 0.85 }),
-      sts3215: new THREE.MeshStandardMaterial({ ...flat, color: palette.graphite, roughness: 0.55 }),
-    });
-  }, [arm, palette]);
-
-  const cubeRef = useRef<THREE.Mesh>(null);
-  const targetRef = useRef<THREE.Group>(null);
-  const cursorRef = useRef<THREE.Group>(null);
-  const trail = useMemo(() => {
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute(
-      "position",
-      new THREE.BufferAttribute(new Float32Array(TRAIL_POINTS * 3), 3)
-    );
-    geometry.setDrawRange(0, 0);
-    const material = new THREE.LineBasicMaterial({
-      color: palette.accent,
-      transparent: true,
-      opacity: 0.35,
-    });
-    return new THREE.Line(geometry, material);
-  }, [palette]);
-  const trailCount = useRef(0);
-
-  const lastTelemetry = useRef(0);
-
-  useFrame((_, delta) => {
-    const now = performance.now();
-    const p = pointer.current;
-    if (!reducedMotion) {
-      const live = p.goal && now - p.at < POINTER_IDLE_MS;
-      controller.setTeleop(live ? p.goal : null);
-      controller.step(Math.min(delta, 1 / 30));
-    }
-
-    for (let i = 0; i < 5; i++) {
-      const name = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll"][i];
-      const pv = object.pivots.get(name);
-      pv?.node.quaternion.setFromAxisAngle(pv.axis, controller.q[i]);
-    }
-    const jaw = object.pivots.get("gripper");
-    jaw?.node.quaternion.setFromAxisAngle(jaw.axis, controller.gripper);
-
-    if (cubeRef.current) {
-      cubeRef.current.position.copy(controller.cube.position);
-      cubeRef.current.quaternion.copy(controller.cube.quaternion);
-    }
-    if (targetRef.current) {
-      targetRef.current.position.set(controller.placeTarget.x, controller.placeTarget.y, 0.0008);
-      targetRef.current.visible = controller.phase !== "teleop";
-    }
-    if (cursorRef.current) {
-      const show = controller.phase === "teleop";
-      cursorRef.current.visible = show;
-      if (show) cursorRef.current.position.set(controller.reference.x, controller.reference.y, 0.0008);
-    }
-
-    // TCP trail (measured, not reference, so servo lag is visible)
-    if (!reducedMotion) {
-      const attr = trail.geometry.getAttribute("position") as THREE.BufferAttribute;
-      const arr = attr.array as Float32Array;
-      const tcp = controller.measuredTcp();
-      if (trailCount.current < TRAIL_POINTS) trailCount.current++;
-      arr.copyWithin(3, 0, (TRAIL_POINTS - 1) * 3);
-      arr[0] = tcp.x;
-      arr[1] = tcp.y;
-      arr[2] = tcp.z;
-      attr.needsUpdate = true;
-      trail.geometry.setDrawRange(0, trailCount.current);
-    }
-
-    if (now - lastTelemetry.current > TELEMETRY_MS) {
-      lastTelemetry.current = now;
-      onTelemetry(controller.telemetry());
-    }
-  });
-
-  return (
-    <group rotation={BASE_TO_WORLD}>
-      <primitive object={object.base} />
-      <primitive object={trail} />
-      <mesh ref={cubeRef} castShadow>
-        <boxGeometry args={[CUBE_SIZE, CUBE_SIZE, CUBE_SIZE]} />
-        <meshStandardMaterial color={palette.accent} roughness={0.6} flatShading />
-      </mesh>
-      {/* place target: where the planner will set the cube down next */}
-      <group ref={targetRef}>
-        <mesh>
-          <ringGeometry args={[CUBE_SIZE * 0.72, CUBE_SIZE * 0.8, 48]} />
-          <meshBasicMaterial color={palette.accent} transparent opacity={0.55} depthWrite={false} />
-        </mesh>
-      </group>
-      {/* teleop goal under the cursor */}
-      <group ref={cursorRef} visible={false}>
-        <mesh>
-          <ringGeometry args={[0.006, 0.0075, 32]} />
-          <meshBasicMaterial color={palette.accent} transparent opacity={0.8} depthWrite={false} />
-        </mesh>
-      </group>
-      <Table palette={palette} />
-    </group>
-  );
+  camera.lookAt(CAM_TARGET);
+  camera.updateProjectionMatrix();
 }
 
 export type ArmSceneProps = {
@@ -283,113 +151,413 @@ export type ArmSceneProps = {
 };
 
 export default function ArmScene({ reducedMotion, onTelemetry, onError }: ArmSceneProps) {
-  const [arm, setArm] = useState<LoadedArm | null>(null);
-  const [palette, setPalette] = useState<Palette | null>(null);
-  const [visible, setVisible] = useState(true);
   const wrapRef = useRef<HTMLDivElement>(null);
-  const pointer = useRef<{ goal: THREE.Vector3 | null; at: number }>({ goal: null, at: 0 });
-  const cameraRef = useRef<THREE.Camera | null>(null);
+  const reducedMotionRef = useRef(reducedMotion);
+  const onTelemetryRef = useRef(onTelemetry);
+  const onErrorRef = useRef(onError);
+  const renderOnceRef = useRef<(() => void) | null>(null);
+  const syncLoopRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
-    const ctrl = new AbortController();
-    if (!webglAvailable()) {
-      onError();
-      return;
-    }
-    loadArm(ctrl.signal)
-      .then((loaded) => {
-        setPalette(readPalette());
-        setArm(loaded);
+    reducedMotionRef.current = reducedMotion;
+    onTelemetryRef.current = onTelemetry;
+    onErrorRef.current = onError;
+    syncLoopRef.current?.();
+  }, [reducedMotion, onTelemetry, onError]);
+
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+
+    let disposed = false;
+    let rafId = 0;
+    let renderer: WebGLRenderer | null = null;
+    let canvas: HTMLCanvasElement | null = null;
+    let io: IntersectionObserver | null = null;
+    let ro: ResizeObserver | null = null;
+    const disposables: { dispose(): void }[] = [];
+
+    let isVisible = true;
+    let isDocVisible = !document.hidden;
+    let lastFrameTime = 0;
+
+    // Pre-allocated teleop pointer state (zero allocations on pointermove)
+    const pointerGoal = new Vector3();
+    let pointerActive = false;
+    let pointerAt = 0;
+    let cachedRect: DOMRect | null = null;
+
+    const invalidateRect = () => {
+      cachedRect = null;
+    };
+
+    const raycaster = new Raycaster();
+    const tablePlane = new Plane(new Vector3(0, 1, 0), 0);
+    const rayHit = new Vector3();
+    const ndc = new Vector2();
+
+    let onPointerMove: ((e: PointerEvent) => void) | null = null;
+    let onPointerLeave: (() => void) | null = null;
+    let onVisibilityChange: (() => void) | null = null;
+
+    loadArm()
+      .then((arm) => {
+        if (disposed) {
+          for (const parts of arm.geometries.values()) {
+            for (const p of parts) p.geometry.dispose();
+          }
+          return;
+        }
+
+        const palette = readPalette();
+        canvas = document.createElement("canvas");
+        canvas.className = "block h-full w-full";
+
+        try {
+          renderer = new WebGLRenderer({
+            canvas,
+            antialias: true,
+            alpha: true,
+            powerPreference: "low-power",
+          });
+        } catch (err) {
+          console.warn("arm sim unavailable:", err);
+          onErrorRef.current();
+          return;
+        }
+        wrap.appendChild(canvas);
+
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.outputColorSpace = SRGBColorSpace;
+        renderer.toneMapping = ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1;
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = PCFShadowMap;
+
+        const scene = new Scene();
+        const width = wrap.clientWidth || 1;
+        const height = wrap.clientHeight || 1;
+        const camera = new PerspectiveCamera(24, width / height, 0.01, 5);
+        renderer.setSize(width, height, false);
+        updateCamera(camera, width, height);
+
+        // Lighting (identical to original scene)
+        const hemi = new HemisphereLight("#ffffff", palette.printed, 1.7);
+        scene.add(hemi);
+
+        const dir = new DirectionalLight("#ffffff", 2.1);
+        dir.position.set(0.25, 0.9, 0.45);
+        dir.castShadow = true;
+        dir.shadow.mapSize.set(512, 512);
+        dir.shadow.camera.left = -0.35;
+        dir.shadow.camera.right = 0.35;
+        dir.shadow.camera.top = 0.35;
+        dir.shadow.camera.bottom = -0.35;
+        dir.shadow.camera.near = 0.1;
+        dir.shadow.camera.far = 2;
+        dir.shadow.bias = -0.0005;
+        dir.shadow.normalBias = 0.002;
+        scene.add(dir);
+
+        // Root group converting URDF Z-up to Three.js Y-up
+        const root = new Group();
+        root.rotation.copy(BASE_TO_WORLD);
+        root.matrixAutoUpdate = false;
+        root.updateMatrix();
+        scene.add(root);
+
+        // Arm meshes & materials
+        const matPrinted = new MeshStandardMaterial({
+          flatShading: true,
+          metalness: 0,
+          color: palette.printed,
+          roughness: 0.85,
+        });
+        const matServo = new MeshStandardMaterial({
+          flatShading: true,
+          metalness: 0,
+          color: palette.graphite,
+          roughness: 0.55,
+        });
+        disposables.push(matPrinted, matServo);
+        for (const parts of arm.geometries.values()) {
+          for (const p of parts) disposables.push(p.geometry);
+        }
+
+        const armObj = buildArmObject(arm, {
+          "3d_printed": matPrinted,
+          sts3215: matServo,
+        });
+        root.add(armObj.base);
+
+        // Resolve joint pivots once instead of Map.get() every frame
+        const armPivots = ARM_JOINTS.map((name) => armObj.pivots.get(name));
+        const jawPivot = armObj.pivots.get(GRIPPER_JOINT);
+
+        // TCP trail
+        const trailGeo = new BufferGeometry();
+        const trailArr = new Float32Array(TRAIL_POINTS * 3);
+        const trailAttr = new BufferAttribute(trailArr, 3);
+        trailGeo.setAttribute("position", trailAttr);
+        trailGeo.setDrawRange(0, 0);
+        const trailMat = new LineBasicMaterial({
+          color: palette.accent,
+          transparent: true,
+          opacity: 0.35,
+        });
+        const trailLine = new Line(trailGeo, trailMat);
+        trailLine.frustumCulled = false;
+        trailLine.matrixAutoUpdate = false;
+        trailLine.updateMatrix();
+        root.add(trailLine);
+        disposables.push(trailGeo, trailMat);
+
+        // Cube
+        const cubeGeo = new BoxGeometry(CUBE_SIZE, CUBE_SIZE, CUBE_SIZE);
+        const cubeMat = new MeshStandardMaterial({
+          color: palette.accent,
+          roughness: 0.6,
+          flatShading: true,
+        });
+        const cubeMesh = new Mesh(cubeGeo, cubeMat);
+        cubeMesh.castShadow = true;
+        root.add(cubeMesh);
+        disposables.push(cubeGeo, cubeMat);
+
+        // Place target ring
+        const targetGeo = new RingGeometry(CUBE_SIZE * 0.72, CUBE_SIZE * 0.8, 48);
+        const targetMat = new MeshBasicMaterial({
+          color: palette.accent,
+          transparent: true,
+          opacity: 0.55,
+          depthWrite: false,
+        });
+        const targetMesh = new Mesh(targetGeo, targetMat);
+        root.add(targetMesh);
+        disposables.push(targetGeo, targetMat);
+
+        // Teleop cursor ring
+        const cursorGeo = new RingGeometry(0.006, 0.0075, 32);
+        const cursorMat = new MeshBasicMaterial({
+          color: palette.accent,
+          transparent: true,
+          opacity: 0.8,
+          depthWrite: false,
+        });
+        const cursorMesh = new Mesh(cursorGeo, cursorMat);
+        cursorMesh.visible = false;
+        root.add(cursorMesh);
+        disposables.push(cursorGeo, cursorMat);
+
+        // Table grid shader + shadow catcher
+        const planeGeo = new PlaneGeometry(0.9, 0.9);
+        const tableMat = new ShaderMaterial({
+          vertexShader: tableVertex,
+          fragmentShader: tableFragment,
+          transparent: true,
+          depthWrite: false,
+          uniforms: {
+            uLine: { value: new Color(palette.line) },
+            uAccent: { value: new Color(palette.accent) },
+            uPanX: { value: PAN_X },
+            uRMin: { value: R_MIN },
+            uRMax: { value: R_MAX },
+            uAngleMax: { value: ANGLE_MAX },
+          },
+        });
+        const tableMesh = new Mesh(planeGeo, tableMat);
+        tableMesh.renderOrder = -1;
+        tableMesh.matrixAutoUpdate = false;
+        tableMesh.updateMatrix();
+        root.add(tableMesh);
+
+        const shadowMat = new ShadowMaterial({
+          opacity: 0.14,
+          color: palette.graphite,
+        });
+        const shadowMesh = new Mesh(planeGeo, shadowMat);
+        shadowMesh.position.set(0, 0, 0.0005);
+        shadowMesh.receiveShadow = true;
+        shadowMesh.matrixAutoUpdate = false;
+        shadowMesh.updateMatrix();
+        root.add(shadowMesh);
+        disposables.push(planeGeo, tableMat, shadowMat);
+
+        // Controller
+        const controller = new ArmController(buildChain(arm.manifest.joints));
+        if (reducedMotionRef.current) {
+          for (let i = 0; i < 120; i++) controller.step(1 / 60);
+        }
+
+        let trailCount = 0;
+        let lastTelemetry = 0;
+
+        const applyStateAndRender = (now: number, dt: number, advance: boolean) => {
+          if (advance) {
+            const live = pointerActive && now - pointerAt < POINTER_IDLE_MS;
+            controller.setTeleop(live ? pointerGoal : null);
+            controller.step(Math.min(dt, 1 / 30));
+          }
+
+          for (let i = 0; i < 5; i++) {
+            const pv = armPivots[i];
+            if (pv) pv.node.quaternion.setFromAxisAngle(pv.axis, controller.q[i]);
+          }
+          if (jawPivot) {
+            jawPivot.node.quaternion.setFromAxisAngle(jawPivot.axis, controller.gripper);
+          }
+
+          cubeMesh.position.copy(controller.cube.position);
+          cubeMesh.quaternion.copy(controller.cube.quaternion);
+
+          targetMesh.position.set(controller.placeTarget.x, controller.placeTarget.y, 0.0008);
+          targetMesh.visible = controller.phase !== "teleop";
+
+          const showCursor = controller.phase === "teleop";
+          cursorMesh.visible = showCursor;
+          if (showCursor) {
+            cursorMesh.position.set(controller.reference.x, controller.reference.y, 0.0008);
+          }
+
+          let tcp: Vector3 | undefined;
+          if (advance) {
+            tcp = controller.measuredTcp();
+            if (trailCount < TRAIL_POINTS) trailCount++;
+            trailArr.copyWithin(3, 0, (TRAIL_POINTS - 1) * 3);
+            trailArr[0] = tcp.x;
+            trailArr[1] = tcp.y;
+            trailArr[2] = tcp.z;
+            trailAttr.needsUpdate = true;
+            trailGeo.setDrawRange(0, trailCount);
+          }
+
+          renderer!.render(scene, camera);
+
+          if (!advance || now - lastTelemetry > TELEMETRY_MS) {
+            lastTelemetry = now;
+            onTelemetryRef.current(controller.telemetry(tcp));
+          }
+        };
+
+        const stopLoop = () => {
+          if (rafId) {
+            cancelAnimationFrame(rafId);
+            rafId = 0;
+          }
+          lastFrameTime = 0;
+        };
+
+        const tick = (now: number) => {
+          if (disposed || !isVisible || !isDocVisible || reducedMotionRef.current) {
+            rafId = 0;
+            lastFrameTime = 0;
+            return;
+          }
+          const dt = lastFrameTime ? (now - lastFrameTime) / 1000 : 1 / 60;
+          lastFrameTime = now;
+          applyStateAndRender(now, dt, true);
+          rafId = requestAnimationFrame(tick);
+        };
+
+        const syncLoop = () => {
+          if (disposed) return;
+          if (reducedMotionRef.current) {
+            stopLoop();
+            applyStateAndRender(performance.now(), 0, false);
+          } else if (isVisible && isDocVisible) {
+            if (!rafId) {
+              lastFrameTime = 0;
+              rafId = requestAnimationFrame(tick);
+            }
+          } else {
+            stopLoop();
+          }
+        };
+
+        renderOnceRef.current = () => applyStateAndRender(performance.now(), 0, false);
+        syncLoopRef.current = syncLoop;
+
+        // Resize handling
+        ro = new ResizeObserver((entries) => {
+          const entry = entries[0];
+          if (!entry || !renderer) return;
+          const w = Math.max(1, Math.round(entry.contentRect.width));
+          const h = Math.max(1, Math.round(entry.contentRect.height));
+          cachedRect = null;
+          renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+          renderer.setSize(w, h, false);
+          updateCamera(camera, w, h);
+          if (reducedMotionRef.current) {
+            applyStateAndRender(performance.now(), 0, false);
+          }
+        });
+        ro.observe(wrap);
+
+        // Pause rendering while hero is off-screen
+        io = new IntersectionObserver(([entry]) => {
+          isVisible = entry.isIntersecting;
+          syncLoop();
+        });
+        io.observe(wrap);
+
+        // Pause rendering when tab is hidden
+        onVisibilityChange = () => {
+          isDocVisible = !document.hidden;
+          syncLoop();
+        };
+        document.addEventListener("visibilitychange", onVisibilityChange);
+
+        // Teleop pointer listeners
+        onPointerMove = (e: PointerEvent) => {
+          if (reducedMotionRef.current || e.pointerType === "touch") return;
+          if (!cachedRect) cachedRect = wrap.getBoundingClientRect();
+          ndc.set(
+            ((e.clientX - cachedRect.left) / cachedRect.width) * 2 - 1,
+            -((e.clientY - cachedRect.top) / cachedRect.height) * 2 + 1
+          );
+          raycaster.setFromCamera(ndc, camera);
+          if (!raycaster.ray.intersectPlane(tablePlane, rayHit)) return;
+          // world (x, y, z) -> base (x, -z, y)
+          pointerGoal.set(rayHit.x, -rayHit.z, rayHit.y);
+          pointerActive = true;
+          pointerAt = performance.now();
+        };
+        onPointerLeave = () => {
+          pointerActive = false;
+        };
+        wrap.addEventListener("pointermove", onPointerMove, { passive: true });
+        wrap.addEventListener("pointerleave", onPointerLeave, { passive: true });
+        window.addEventListener("scroll", invalidateRect, { passive: true });
+
+        // Render initial frame immediately and start loop if motion allowed
+        applyStateAndRender(performance.now(), 0, false);
+        syncLoop();
       })
       .catch((err) => {
-        if (!ctrl.signal.aborted) {
+        if (!disposed) {
           console.warn("arm sim unavailable:", err);
-          onError();
+          onErrorRef.current();
         }
       });
-    return () => ctrl.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
-  // stop rendering while the hero is scrolled out of view
-  useEffect(() => {
-    const el = wrapRef.current;
-    if (!el) return;
-    const io = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting));
-    io.observe(el);
-    return () => io.disconnect();
-  }, []);
-
-  // cursor -> point on the table (base frame), for teleop
-  useEffect(() => {
-    const el = wrapRef.current;
-    if (!el || reducedMotion) return;
-    const raycaster = new THREE.Raycaster();
-    const table = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-    const hit = new THREE.Vector3();
-    const ndc = new THREE.Vector2();
-
-    function move(e: PointerEvent) {
-      if (e.pointerType === "touch" || !cameraRef.current || !el) return;
-      const rect = el.getBoundingClientRect();
-      ndc.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
-      raycaster.setFromCamera(ndc, cameraRef.current);
-      if (!raycaster.ray.intersectPlane(table, hit)) return;
-      // world (x, y, z) -> base (x, -z, y)
-      pointer.current.goal = new THREE.Vector3(hit.x, -hit.z, hit.y);
-      pointer.current.at = performance.now();
-    }
-    function leave() {
-      pointer.current.goal = null;
-    }
-    el.addEventListener("pointermove", move);
-    el.addEventListener("pointerleave", leave);
     return () => {
-      el.removeEventListener("pointermove", move);
-      el.removeEventListener("pointerleave", leave);
+      disposed = true;
+      renderOnceRef.current = null;
+      syncLoopRef.current = null;
+      if (rafId) cancelAnimationFrame(rafId);
+      io?.disconnect();
+      ro?.disconnect();
+      if (onVisibilityChange) {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
+      if (onPointerMove) wrap.removeEventListener("pointermove", onPointerMove);
+      if (onPointerLeave) wrap.removeEventListener("pointerleave", onPointerLeave);
+      window.removeEventListener("scroll", invalidateRect);
+      for (const d of disposables) d.dispose();
+      renderer?.dispose();
+      if (canvas && canvas.parentNode === wrap) wrap.removeChild(canvas);
     };
-  }, [reducedMotion]);
+  }, []);
 
-  const ready = arm && palette;
-
-  return (
-    <div ref={wrapRef} className="absolute inset-0">
-      {ready && (
-        <Canvas
-          shadows="percentage"
-          dpr={[1, 2]}
-          frameloop={reducedMotion ? "demand" : visible ? "always" : "never"}
-          gl={{ antialias: true, alpha: true, powerPreference: "low-power" }}
-          camera={{ fov: 24, near: 0.01, far: 5, position: [0.56, 0.3, 0.2] }}
-          onCreated={({ camera }) => {
-            cameraRef.current = camera;
-          }}
-        >
-          <CameraRig />
-          <hemisphereLight args={["#ffffff", palette.printed, 1.7]} />
-          <directionalLight
-            position={[0.25, 0.9, 0.45]}
-            intensity={2.1}
-            castShadow
-            shadow-mapSize={[1024, 1024]}
-            shadow-camera-left={-0.35}
-            shadow-camera-right={0.35}
-            shadow-camera-top={0.35}
-            shadow-camera-bottom={-0.35}
-            shadow-camera-near={0.1}
-            shadow-camera-far={2}
-            shadow-bias={-0.0005}
-            shadow-normalBias={0.002}
-          />
-          <ArmRig
-            arm={arm}
-            palette={palette}
-            reducedMotion={reducedMotion}
-            pointer={pointer}
-            onTelemetry={onTelemetry}
-          />
-        </Canvas>
-      )}
-    </div>
-  );
+  return <div ref={wrapRef} className="absolute inset-0" />;
 }

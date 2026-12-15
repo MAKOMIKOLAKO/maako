@@ -1,7 +1,6 @@
 "use client";
 
-import { useState } from "react";
-import Image from "next/image";
+import { useCallback, useState } from "react";
 import { education, type EducationEntry } from "@/lib/content";
 import CornerCard from "./CornerCard";
 import LogKicker from "./LogKicker";
@@ -22,7 +21,16 @@ function LogoSlot({
   if (logo) {
     return (
       <div className={`relative ${size} shrink-0 overflow-hidden rounded-lg border border-line bg-paper`}>
-        <Image src={logo} alt={school} fill className="object-contain p-0.5" />
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={logo}
+          alt={school}
+          width={expanded ? 80 : 64}
+          height={expanded ? 80 : 64}
+          loading="lazy"
+          decoding="async"
+          className="h-full w-full object-contain p-0.5"
+        />
       </div>
     );
   }
@@ -83,6 +91,7 @@ function EducationBody({
 
 export default function Education() {
   const [active, setActive] = useState<EducationEntry | null>(null);
+  const handleClose = useCallback(() => setActive(null), []);
 
   return (
     <section id="education" className="py-12">
@@ -102,7 +111,7 @@ export default function Education() {
         ))}
       </div>
 
-      <Modal open={active !== null} onClose={() => setActive(null)}>
+      <Modal open={active !== null} onClose={handleClose}>
         {active && (
           <CornerCard className="p-8 sm:p-10">
             <EducationBody entry={active} expanded />

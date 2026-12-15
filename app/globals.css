@@ -136,6 +136,16 @@ body {
   transform: translateX(2px);
 }
 
+/* defer off-screen layout/paint work for below-the-fold sections */
+#about,
+#experience,
+#publications,
+#involvements,
+#education {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 500px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

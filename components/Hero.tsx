@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { heroLinks } from "@/lib/content";
 import ArmSim, { type Telemetry } from "@/components/ArmSim";
 
@@ -8,7 +8,28 @@ export default function Hero() {
   // false when WebGL2 is missing or the model fails to load; the sim and
   // its telemetry are then left out rather than showing a broken canvas
   const [armAvailable, setArmAvailable] = useState(true);
-  const [arm, setArm] = useState<Telemetry | null>(null);
+  const cycleRef = useRef<HTMLSpanElement>(null);
+  const phaseRef = useRef<HTMLSpanElement>(null);
+  const errRef = useRef<HTMLSpanElement>(null);
+
+  const handleTelemetry = useCallback((t: Telemetry) => {
+    const cycleText = `cycle ${String(t.cycles).padStart(4, "0")}`;
+    if (cycleRef.current && cycleRef.current.textContent !== cycleText) {
+      cycleRef.current.textContent = cycleText;
+    }
+    const phaseText = `task: ${phaseLabel(t.phase)}`;
+    if (phaseRef.current && phaseRef.current.textContent !== phaseText) {
+      phaseRef.current.textContent = phaseText;
+    }
+    const errText = `track err: ${t.trackingErrorMm.toFixed(1)} mm`;
+    if (errRef.current && errRef.current.textContent !== errText) {
+      errRef.current.textContent = errText;
+    }
+  }, []);
+
+  const handleError = useCallback(() => {
+    setArmAvailable(false);
+  }, []);
 
   return (
     <section
@@ -20,7 +41,7 @@ export default function Hero() {
           <span className="inline-block h-1.5 w-1.5 rounded-full bg-status-live" />
           system: online
         </span>
-        {armAvailable && <span>cycle {String(arm?.cycles ?? 0).padStart(4, "0")}</span>}
+        {armAvailable && <span ref={cycleRef}>cycle 0000</span>}
       </div>
 
       <div>
@@ -34,13 +55,15 @@ export default function Hero() {
 
       {armAvailable && (
         <>
-          <ArmSim onTelemetry={setArm} onError={() => setArmAvailable(false)} />
+          <ArmSim onTelemetry={handleTelemetry} onError={handleError} />
 
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2 font-mono text-xs text-secondary">
             <span>system: so-101 · 5-dof</span>
-            <span className="min-w-[9.5rem]">task: {arm ? phaseLabel(arm.phase) : "loading"}</span>
-            <span className="min-w-[8.5rem] tabular-nums">
-              track err: {(arm?.trackingErrorMm ?? 0).toFixed(1)} mm
+            <span ref={phaseRef} className="min-w-[9.5rem]">
+              task: loading
+            </span>
+            <span ref={errRef} className="min-w-[8.5rem] tabular-nums">
+              track err: 0.0 mm
             </span>
           </div>
         </>

@@ -11,6 +11,12 @@ import SectionCounter from "@/components/SectionCounter";
 export default function Home() {
   return (
     <div className="relative flex flex-1 flex-col">
+      <link
+        rel="preload"
+        href="/models/so101/so101.bin.gz"
+        as="fetch"
+        crossOrigin="anonymous"
+      />
       <SectionCounter />
       <main className="mx-auto w-full max-w-3xl px-6 sm:px-8">
         <Hero />

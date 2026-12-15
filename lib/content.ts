@@ -1,7 +1,7 @@
 export type Status = "live" | "active" | "dev" | "current" | "previous" | "closed";
 
 export const bio = {
-  photos: [{ src: "/headshot.jpg", caption: "img_003 · headshot.jpg" }],
+  photos: [{ src: "/headshot.webp", caption: "img_003 · headshot.jpg" }],
   stats: [
     { label: "focus", value: "machine intelligence" },
     { label: "labs", value: "dynamic mobility lab, epic lab, inan lab" },
@@ -32,7 +32,7 @@ export const experience: ExperienceEntry[] = [
     logIndex: "log_005",
     role: "undergraduate research assistant",
     org: "Dynamic Mobility Lab",
-    logo: "/logos/dm_logo.png",
+    logo: "/logos/dm_logo.webp",
     status: "current",
     dateRange: "2026.09 —> present",
     bullets: [
@@ -43,7 +43,7 @@ export const experience: ExperienceEntry[] = [
     logIndex: "log_006",
     role: "machine learning engineer",
     org: "Georgia Tech Research Institute",
-    logo: "/logos/gtri.jpg",
+    logo: "/logos/gtri.webp",
     status: "current",
     dateRange: "2026.08 —> present",
     bullets: [
@@ -54,7 +54,7 @@ export const experience: ExperienceEntry[] = [
     logIndex: "log_007",
     role: "undergraduate research assistant",
     org: "EPIC Lab",
-    logo: "/logos/epic.png",
+    logo: "/logos/epic.webp",
     status: "current",
     dateRange: "2026.01 —> present",
     bullets: [
@@ -66,7 +66,7 @@ export const experience: ExperienceEntry[] = [
     logIndex: "log_008",
     role: "undergraduate research assistant",
     org: "Inan Research Lab",
-    logo: "/logos/inan.png",
+    logo: "/logos/inan.webp",
     logoDark: true,
     status: "previous",
     dateRange: "2025.09 —> 2026.11",
@@ -83,7 +83,7 @@ export const involvements: ExperienceEntry[] = [
     logIndex: "log_009",
     role: "founding treasurer",
     org: "WEAR @ GT (Wearable Exoskeletons and Assistive Robotics @ Georgia Tech)",
-    logo: "/logos/wearlogo.jpg",
+    logo: "/logos/wearlogo.webp",
     status: "current",
     dateRange: "2026.01 —> present",
     bullets: [
@@ -94,7 +94,7 @@ export const involvements: ExperienceEntry[] = [
     logIndex: "log_010",
     role: "treasurer",
     org: "Delta Chi Fraternity",
-    logo: "/logos/deltachi.jpg",
+    logo: "/logos/deltachi.webp",
     status: "current",
     dateRange: "2026.08 —> present",
     bullets: [
@@ -105,7 +105,7 @@ export const involvements: ExperienceEntry[] = [
     logIndex: "log_011",
     role: "peer instructor",
     org: "The Hive Makerspace",
-    logo: "/logos/hive.png",
+    logo: "/logos/hive.webp",
     status: "current",
     dateRange: "2026.01 —> present",
     bullets: [
@@ -128,7 +128,7 @@ export const education: EducationEntry[] = [
     logIndex: "log_012",
     degree: "B.S. Computer Engineering",
     school: "Georgia Institute of Technology",
-    logo: "/logos/gt.png",
+    logo: "/logos/gt.webp",
     status: "expected 2029.05",
     detailLines: [
       "threads: Robotics & Autonomous Systems, Distributed System & Software Design",
@@ -141,7 +141,7 @@ export const education: EducationEntry[] = [
     logIndex: "log_013",
     degree: "Bilingual IB Diploma",
     school: "International School of Lausanne",
-    logo: "/logos/isl.jpg",
+    logo: "/logos/isl.webp",
     status: "graduated 2025.05",
     detailLines: [
       "higher level: Mathematics Analysis and Approaches · Physics · Computer Science",

@@ -11,7 +11,7 @@ const inter = Inter({
 const plexMono = IBM_Plex_Mono({
   variable: "--font-plex-mono",
   subsets: ["latin"],
-  weight: ["400", "500"],
+  weight: ["400"],
   display: "swap",
 });
 
@@ -35,8 +35,8 @@ export default function RootLayout({
         <script
           data-goatcounter="https://mfangajei.goatcounter.com/count"
           data-goatcounter-settings='{"no_onload": true}'
-          async
-          src="//gc.zgo.at/count.js"
+          defer
+          src="https://gc.zgo.at/count.js"
         ></script>
         <script
           dangerouslySetInnerHTML={{
@@ -65,7 +65,7 @@ export default function RootLayout({
               if (document.readyState === "complete") {
                 track();
               } else {
-                window.addEventListener("load", track);
+                window.addEventListener("load", track, { once: true });
               }
             })();`,
           }}

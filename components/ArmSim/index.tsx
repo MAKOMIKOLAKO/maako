@@ -1,15 +1,16 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import type { Telemetry } from "./controller";
+import { prefetchArmBinary } from "./prefetch";
 
 export type { Telemetry } from "./controller";
 
 // three.js + the scene load only when the arm is actually shown
 const ArmScene = dynamic(() => import("./ArmScene"), { ssr: false });
 
-export default function ArmSim({
+const ArmSim = memo(function ArmSim({
   onTelemetry,
   onError,
 }: {
@@ -19,6 +20,9 @@ export default function ArmSim({
   const [reducedMotion, setReducedMotion] = useState(false);
 
   useEffect(() => {
+    // Overlap the model binary download with the async three.js chunk download
+    prefetchArmBinary().catch(() => {});
+
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
     const update = () => setReducedMotion(mq.matches);
     update();
@@ -35,4 +39,6 @@ export default function ArmSim({
       <ArmScene reducedMotion={reducedMotion} onTelemetry={onTelemetry} onError={onError} />
     </div>
   );
-}
+});
+
+export default ArmSim;
