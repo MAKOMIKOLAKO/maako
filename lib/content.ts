@@ -1,10 +1,10 @@
-export type Status = "live" | "active" | "dev" | "current" | "previous" | "closed";
+export type Status = "live" | "active" | "dev" | "current" | "previous" | "completed" | "closed";
 
 export const bio = {
   photos: [{ src: "/headshot.webp", caption: "img_003 · headshot.jpg" }],
   stats: [
     { label: "focus", value: "machine intelligence" },
-    { label: "labs", value: "dynamic mobility lab, epic lab, inan lab" },
+    { label: "labs", value: "dynamic mobility lab, epic lab, gtri arcaid" },
     { label: "gpa", value: "4.00" },
     { label: "base", value: "atlanta, ga" },
   ],
@@ -218,6 +218,24 @@ export type ProjectEntry = {
 
 export const projects: ProjectEntry[] = [
   {
+    title: "CS 3630: Robotics & Perception",
+    description:
+      "Six-project autonomy suite in Python, GTSAM, PyTorch, and Webots: 3D LiDAR PoseSLAM with ICP loop closure across 180 Argo AI scans (cutting Webots robotaxi drift from 1.52 m to 0.01 m, ATE RMSE 0.89 m to 0.46 m, ~268× vectorized transform speedup), a PyTorch LeNet CNN (98.67% MNIST test accuracy), RRT* with fillet path smoothing (cost 124.0 to 102.1), vectorized Monte Carlo Localization (0.50 m mean error) with Value Iteration, and Bayesian sensor fusion, HMMs, and Policy Iteration.",
+    status: "completed",
+    stack: ["Python", "GTSAM", "PyTorch", "Webots", "PoseSLAM / RRT*"],
+    link: null,
+    linkLabel: "private repo",
+  },
+  {
+    title: "ECE 2035: Embedded & RISC-V",
+    description:
+      "Real-time ESP32-C6 Conveyor Belt Factory game in C with ESP-IDF and FreeRTOS (custom heap-managed doubly linked list, 10 ms frame task, incremental uLCD-4DGL rendering, 4 conveyor topologies, gptimer audio), plus a variable-scale crowd template-matching algorithm written in C and hand-optimized down to 108 static RISC-V assembly instructions.",
+    status: "completed",
+    stack: ["C", "RISC-V", "ESP32-C6", "ESP-IDF", "FreeRTOS"],
+    link: null,
+    linkLabel: "private repo",
+  },
+  {
     title: "BuzzBoard",
     description:
       "Searchable directory of Georgia Tech VIP teams, research labs, and technical student orgs, with scraper pipelines, LLM-based classification, and a crowdsourced submission + review queue.",
@@ -245,14 +263,17 @@ export const projects: ProjectEntry[] = [
 ];
 
 export const heroLinks = [
+  { label: "email", href: "mailto:maako.fangajei@gmail.com" },
   { label: "linkedin", href: "https://www.linkedin.com/in/mfangajei" },
   { label: "github", href: "https://github.com/MAKOMIKOLAKO" },
-  { label: "google scholar", href: "https://scholar.google.com/citations?user=-2sBsfMAAAAJ&hl=en"}
+  { label: "google scholar", href: "https://scholar.google.com/citations?user=-2sBsfMAAAAJ&hl=en" },
 ];
 
 export const footerLinks = [
   { label: "email", href: "mailto:maako.fangajei@gmail.com" },
   { label: "linkedin", href: "https://www.linkedin.com/in/mfangajei" },
+  { label: "github", href: "https://github.com/MAKOMIKOLAKO" },
+  { label: "google scholar", href: "https://scholar.google.com/citations?user=-2sBsfMAAAAJ&hl=en" },
 ];
 
 export const sectionIds = [
@@ -262,5 +283,5 @@ export const sectionIds = [
   "publications",
   "involvements",
   "education",
-  // "projects",
+  "projects",
 ] as const;

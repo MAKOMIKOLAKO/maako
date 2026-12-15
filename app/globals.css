@@ -141,7 +141,8 @@ body {
 #experience,
 #publications,
 #involvements,
-#education {
+#education,
+#projects {
   content-visibility: auto;
   contain-intrinsic-size: auto 500px;
 }

@@ -7,6 +7,7 @@ const STATUS_TEXT: Record<Status, string> = {
   active: "active",
   current: "current",
   previous: "previous",
+  completed: "completed",
   dev: "in dev",
   closed: "closed",
 };

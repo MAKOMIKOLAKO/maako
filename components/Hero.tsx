@@ -49,7 +49,7 @@ export default function Hero() {
           maako fangajei
         </h1>
         <p className="mt-2 text-secondary text-base sm:text-lg">
-          machine learning · robot learning  · embedded systems
+          machine learning · robot learning · embedded systems
         </p>
       </div>
 
@@ -69,18 +69,21 @@ export default function Hero() {
         </>
       )}
 
-      <div className="flex gap-5 font-mono text-xs">
-        {heroLinks.map((link) => (
-          <a
-            key={link.label}
-            href={link.href}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-accent underline decoration-accent/40 underline-offset-4 hover:decoration-accent focus-visible:decoration-accent outline-none"
-          >
-            {link.label}
-          </a>
-        ))}
+      <div className="flex flex-wrap gap-x-5 gap-y-2 font-mono text-xs">
+        {heroLinks.map((link) => {
+          const isExternal = !link.href.startsWith("mailto:");
+          return (
+            <a
+              key={link.label}
+              href={link.href}
+              target={isExternal ? "_blank" : undefined}
+              rel={isExternal ? "noopener noreferrer" : undefined}
+              className="text-accent underline decoration-accent/40 underline-offset-4 hover:decoration-accent focus-visible:decoration-accent outline-none"
+            >
+              {link.label}
+            </a>
+          );
+        })}
       </div>
     </section>
   );
