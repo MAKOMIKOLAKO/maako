@@ -35,7 +35,7 @@ export default function About() {
         )}
 
         <div className="md:pl-10 md:border-l md:border-line">
-          <dl className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-1 gap-4 md:gap-2 font-mono text-xs mb-8">
+          <dl className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-1 gap-4 md:gap-2 font-mono text-xs mb-8">
             {bio.stats.map((stat) => (
               <div key={stat.label} className="flex md:gap-2">
                 <dt className="text-muted">{stat.label}:</dt>

@@ -5,7 +5,6 @@ export const bio = {
   stats: [
     { label: "focus", value: "machine intelligence" },
     { label: "labs", value: "dynamic mobility lab, epic lab, gtri arcaid" },
-    { label: "gpa", value: "4.00" },
     { label: "base", value: "atlanta, ga" },
   ],
   paragraphs: [
@@ -133,7 +132,6 @@ export const education: EducationEntry[] = [
     detailLines: [
       "threads: Robotics & Autonomous Systems, Distributed System & Software Design",
       "distinctions: Stamps President's Scholars Program · Ron Brown Captain · Faculty Honors (x2)",
-      "gpa: 4.00",
       "coursework: Intro to Robotics & Perception (CS 3630) · Intro to Signal Processing (ECE 2026) · Programming for Hardware/Software Systems (ECE 2035) · Digital System Design (ECE 2020) · Data Structures & Algorithms (CS 1332)",
     ],
   },
