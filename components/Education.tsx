@@ -50,7 +50,7 @@ function EducationBody({
 }) {
   return (
     <>
-      <div className={`flex items-start gap-3 ${expanded ? "gap-4 mb-5" : "mb-3"}`}>
+      <div className={`flex items-start gap-3 ${expanded ? "gap-4 mb-5 pr-16" : "mb-3 pr-14"}`}>
         <LogoSlot logo={entry.logo} school={entry.school} expanded={expanded} />
         <div className="min-w-0 pt-0.5">
           <LogKicker index={entry.logIndex} />
@@ -102,7 +102,7 @@ export default function Education() {
             key={entry.logIndex}
             type="button"
             onClick={() => setActive(entry)}
-            className="block w-full text-left outline-none focus-visible:ring-1 focus-visible:ring-accent rounded-[4px]"
+            className="block w-full cursor-pointer text-left outline-none focus-visible:ring-1 focus-visible:ring-accent rounded-[4px]"
           >
             <CornerCard hint>
               <EducationBody entry={entry} />
@@ -113,7 +113,7 @@ export default function Education() {
 
       <Modal open={active !== null} onClose={handleClose}>
         {active && (
-          <CornerCard className="p-8 sm:p-10">
+          <CornerCard interactive={false} className="p-6 sm:p-10">
             <EducationBody entry={active} expanded />
           </CornerCard>
         )}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { projects, type ProjectEntry } from "@/lib/content";
 import CornerCard from "./CornerCard";
 import StatusLine from "./StatusLine";
@@ -18,7 +18,7 @@ function ProjectBody({
     <div className={expanded ? undefined : "flex h-full flex-col"}>
       <h3
         className={`text-graphite font-medium mb-2 ${
-          expanded ? "text-2xl" : "text-base mb-1.5 pr-14"
+          expanded ? "text-2xl pr-16" : "text-base mb-1.5 pr-14"
         }`}
       >
         {project.title}
@@ -69,6 +69,7 @@ function ProjectBody({
 
 export default function Projects() {
   const [active, setActive] = useState<ProjectEntry | null>(null);
+  const handleClose = useCallback(() => setActive(null), []);
 
   return (
     <section id="projects" className="pt-12 pb-24">
@@ -80,7 +81,7 @@ export default function Projects() {
             key={project.title}
             type="button"
             onClick={() => setActive(project)}
-            className="text-left outline-none focus-visible:ring-1 focus-visible:ring-accent rounded-[4px] h-64"
+            className="cursor-pointer text-left outline-none focus-visible:ring-1 focus-visible:ring-accent rounded-[4px] h-64"
           >
             <CornerCard hint className="h-full">
               <ProjectBody project={project} />
@@ -89,9 +90,9 @@ export default function Projects() {
         ))}
       </div>
 
-      <Modal open={active !== null} onClose={() => setActive(null)}>
+      <Modal open={active !== null} onClose={handleClose}>
         {active && (
-          <CornerCard className="p-8 sm:p-10">
+          <CornerCard interactive={false} className="p-6 sm:p-10">
             <ProjectBody project={active} expanded />
           </CornerCard>
         )}

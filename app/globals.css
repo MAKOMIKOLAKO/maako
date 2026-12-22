@@ -104,8 +104,10 @@ body {
   transition: border-color 0.25s ease, background-color 0.25s ease;
 }
 
-.log-card:hover,
-.log-card:focus-within {
+.log-card:not(.log-card-static):hover,
+.log-card:not(.log-card-static):has(:focus-visible),
+button:focus-visible > .log-card:not(.log-card-static),
+a:focus-visible > .log-card:not(.log-card-static) {
   border-color: var(--color-line-hover);
   background: var(--color-card-hover);
 }
@@ -118,8 +120,10 @@ body {
   transition: max-height 0.25s ease, opacity 0.25s ease;
 }
 
-.log-card:hover .reveal,
-.log-card:focus-within .reveal {
+.log-card:not(.log-card-static):hover .reveal,
+.log-card:not(.log-card-static):has(:focus-visible) .reveal,
+button:focus-visible > .log-card:not(.log-card-static) .reveal,
+a:focus-visible > .log-card:not(.log-card-static) .reveal {
   max-height: 20px;
   opacity: 1;
 }
@@ -130,8 +134,10 @@ body {
   transition: color 0.2s ease, transform 0.2s ease;
 }
 
-.log-card:hover .card-hint,
-.log-card:focus-within .card-hint {
+.log-card:not(.log-card-static):hover .card-hint,
+.log-card:not(.log-card-static):has(:focus-visible) .card-hint,
+button:focus-visible > .log-card:not(.log-card-static) .card-hint,
+a:focus-visible > .log-card:not(.log-card-static) .card-hint {
   color: var(--color-accent);
   transform: translateX(2px);
 }
@@ -151,21 +157,39 @@ body {
   html {
     scroll-behavior: auto;
   }
+
+  .animate-modal-in,
+  .animate-backdrop-in {
+    animation: none;
+  }
 }
 
 @keyframes modal-in {
   from {
     opacity: 0;
-    transform: scale(0.96);
+    transform: translateY(6px) scale(0.985);
   }
   to {
     opacity: 1;
-    transform: scale(1);
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
   }
 }
 
 .animate-modal-in {
-  animation: modal-in 0.18s ease-out;
+  animation: modal-in 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.animate-backdrop-in {
+  animation: backdrop-in 0.14s ease-out;
 }
 
 .scrollbar-none {

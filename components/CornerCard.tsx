@@ -4,13 +4,17 @@ export default function CornerCard({
   children,
   className = "",
   hint = false,
+  interactive = true,
 }: {
   children: ReactNode;
   className?: string;
   hint?: boolean;
+  interactive?: boolean;
 }) {
   return (
-    <div className={`log-card p-5 ${className}`}>
+    <div
+      className={`log-card ${interactive ? "" : "log-card-static"} p-5 ${className}`}
+    >
       <span className="corner-marks" aria-hidden="true">
         <span />
         <span />

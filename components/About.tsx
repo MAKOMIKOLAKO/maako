@@ -16,7 +16,7 @@ export default function About() {
           <AboutPhotoCarousel photos={bio.photos} />
         ) : (
           <div>
-            <CornerCard className="p-2">
+            <CornerCard interactive={false} className="p-2">
               <div className="relative aspect-[4/5] w-full overflow-hidden rounded-[2px]">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
