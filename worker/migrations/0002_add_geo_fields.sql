@@ -1,0 +1,5 @@
+ALTER TABLE visits ADD COLUMN city TEXT;
+ALTER TABLE visits ADD COLUMN region TEXT;
+ALTER TABLE visits ADD COLUMN region_code TEXT;
+ALTER TABLE visits ADD COLUMN country TEXT;
+ALTER TABLE visits ADD COLUMN timezone TEXT;

@@ -10,6 +10,11 @@ export interface VisitRow {
   company_name: string | null;
   company_domain: string | null;
   asn: string | null;
+  city: string | null;
+  region: string | null;
+  region_code: string | null;
+  country: string | null;
+  timezone: string | null;
   user_agent: string;
   browser: string | null;
   os: string | null;

@@ -10,13 +10,43 @@ function wantsNoTracking(request: Request): boolean {
   return request.headers.get("DNT") === "1" || request.headers.get("Sec-GPC") === "1";
 }
 
-// Company/ASN come from Cloudflare's own network-level view of the request
-// (request.cf), not a third-party lookup — free, synchronous, no API/token needed.
-function getCompanyInfo(request: Request): { companyName: string | null; asn: string | null } {
+interface NetworkGeoInfo {
+  companyName: string | null;
+  asn: string | null;
+  city: string | null;
+  region: string | null;
+  regionCode: string | null;
+  country: string | null;
+  timezone: string | null;
+}
+
+const EMPTY_NETWORK_GEO: NetworkGeoInfo = {
+  companyName: null,
+  asn: null,
+  city: null,
+  region: null,
+  regionCode: null,
+  country: null,
+  timezone: null,
+};
+
+function nonEmptyString(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+// Company/ASN and approximate geo come from Cloudflare's own network-level view
+// of the request (request.cf), not a third-party lookup — free, synchronous, no API/token needed.
+function getNetworkGeoInfo(request: Request): NetworkGeoInfo {
   const cf = request.cf;
-  const companyName = (cf?.asOrganization as string | undefined) ?? null;
-  const asn = cf?.asn != null ? String(cf.asn) : null;
-  return { companyName, asn };
+  return {
+    companyName: nonEmptyString(cf?.asOrganization),
+    asn: cf?.asn != null ? String(cf.asn) : null,
+    city: nonEmptyString(cf?.city),
+    region: nonEmptyString(cf?.region),
+    regionCode: nonEmptyString(cf?.regionCode),
+    country: nonEmptyString(cf?.country),
+    timezone: nonEmptyString(cf?.timezone),
+  };
 }
 
 export async function handleVisit(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -35,9 +65,11 @@ export async function handleVisit(request: Request, env: Env, ctx: ExecutionCont
   const { browser, os, deviceType } = parseUserAgent(userAgent);
   const timestamp = new Date().toISOString();
 
-  // Skip company/ASN attribution for Do Not Track / Global Privacy Control requests;
+  // Skip company/ASN and geo attribution for Do Not Track / Global Privacy Control requests;
   // base visit logging still proceeds.
-  const { companyName, asn } = wantsNoTracking(request) ? { companyName: null, asn: null } : getCompanyInfo(request);
+  const { companyName, asn, city, region, regionCode, country, timezone } = wantsNoTracking(request)
+    ? EMPTY_NETWORK_GEO
+    : getNetworkGeoInfo(request);
 
   let visitorId = readVisitorId(request);
   const isNewVisitor = !visitorId;
@@ -48,9 +80,10 @@ export async function handleVisit(request: Request, env: Env, ctx: ExecutionCont
     env.DB.prepare(
       `INSERT INTO visits (
         id, visitor_id, ip_address, company_name, company_domain, asn,
+        city, region, region_code, country, timezone,
         user_agent, browser, os, device_type, referrer, path, query_params,
         timestamp, is_likely_bot
-      ) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
       .bind(
         id,
@@ -58,6 +91,11 @@ export async function handleVisit(request: Request, env: Env, ctx: ExecutionCont
         ip,
         companyName,
         asn,
+        city,
+        region,
+        regionCode,
+        country,
+        timezone,
         userAgent,
         browser,
         os,

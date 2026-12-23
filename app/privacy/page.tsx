@@ -12,10 +12,11 @@ export default function Privacy() {
         <p>
           This site logs basic visit data for analytics purposes: IP address,
           browser/OS/device type, referring page, the page path visited, and
-          any query parameters. IP addresses are used to identify the
-          visiting organization (e.g. company or ISP name) via a third-party
-          IP lookup service; this lookup is skipped if your browser sends a
-          Do Not Track or Global Privacy Control signal.
+          any query parameters. Network metadata provided by Cloudflare is used
+          to record the visiting organization (e.g. company or ISP name) and
+          approximate location (city, region, country, and timezone); this
+          attribution is skipped if your browser sends a Do Not Track or Global
+          Privacy Control signal.
         </p>
         <p>
           A first-party cookie is set to recognize repeat visits from the
